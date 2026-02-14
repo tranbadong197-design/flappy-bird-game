@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Flappy Bird - Final Edition</title>
+    <style>
+        body { margin: 0; display: flex; justify-content: center; align-items: center; height: 100vh; background: #111; font-family: 'Segoe UI', sans-serif; overflow: hidden; touch-action: manipulation; }
+        #game-container { position: relative; width: 320px; height: 480px; border: 5px solid #333; border-radius: 8px; overflow: hidden; }
+        canvas { background: #70c5ce; display: block; }
+        #liveScore { position: absolute; top: 30px; left: 50%; transform: translateX(-50%); font-size: 55px; font-weight: 900; color: white; text-shadow: 3px 3px 0 #000, -1px -1px 0 #000, 1px -1px 0 #000, -1px 1px 0 #000, 1px 1px 0 #000; z-index: 10; pointer-events: none; }
+        #ui-layer { position: absolute; top: 0; left: 0; width: 100%; height: 100%; display: flex; justify-content: center; align-items: center; z-index: 20; pointer-events: none; }
+        .menu-box { background: rgba(0, 0, 0, 0.85); padding: 25px; border-radius: 15px; border: 2px solid #f1c40f; text-align: center; color: white; pointer-events: auto; width: 240px; }
+        .btn { background: #e67e22; border: none; padding: 12px 25px; color: white; font-weight: bold; font-size: 18px; cursor: pointer; border-radius: 5px; margin-top: 15px; box-shadow: 0 4px #d35400; }
+        .hidden { display: none; }
+        .new-record { color: #ff4757; font-weight: bold; font-size: 18px; animation: blink 0.5s infinite; margin-bottom: 5px; }
+        @keyframes blink { 50% { opacity: 0; } }
+    </style>
+</head>
+<link rel="icon" href="https://img.icons8.com/color/48/000000/flappy-bird.png">
+
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<body>
+
+<div id="game-container">
+    <div id="liveScore">0</div>
+    <div id="ui-layer">
+        <div id="start-screen" class="menu-box">
+            <h1 style="color:#f1c40f; margin:0">FLAPPY</h1>
+            <p>Bấm để bắt đầu</p>
+            <button class="btn" onclick="resetGame()">CHƠI</button>
+        </div>
+        
+        <div id="game-over-screen" class="menu-box hidden">
+            <h1 id="status-text" style="margin:0">THUA RỒI!</h1>
+            <div id="new-record-msg" class="new-record hidden">★ KỈ LỤC MỚI ★</div>
+            <div style="margin: 10px 0;">
+                <div>Điểm: <span id="final-score" style="font-weight:bold; font-size:24px;">0</span></div>
+                <div>Kỷ lục: <span id="best-score-ui" style="color:#f1c40f; font-weight:bold;">0</span></div>
+            </div>
+            <button class="btn" onclick="resetGame()">LÀM LẠI</button>
+        </div>
+    </div>
+    <canvas id="gameCanvas"></canvas>
+</div>
+
+<script>
+    const canvas = document.getElementById("gameCanvas");
+    const ctx = canvas.getContext("2d");
+    const liveScore = document.getElementById("liveScore");
+    const gameOverScreen = document.getElementById("game-over-screen");
+    const newRecordMsg = document.getElementById("new-record-msg");
+
+    canvas.width = 320;
+    canvas.height = 480;
+
+    let frames = 0, score = 0, gameActive = false, isGameOver = false;
+    let bestScore = localStorage.getItem("flappyBestScore") || 0;
+
+    // Đối tượng trang trí nền
+    const backgroundDecor = {
+        buildings: [],
+        trees: [],
+        init: function() {
+            this.buildings = []; this.trees = [];
+            for(let i=0; i<6; i++) {
+                this.buildings.push({ x: i * 70, w: 40 + Math.random()*40, h: 80 + Math.random()*120 });
+                this.trees.push({ x: i * 90, h: 25 + Math.random()*20 });
+            }
+        },
+        draw: function() {
+            ctx.fillStyle = "#4ca3ab";
+            this.buildings.forEach(b => {
+                ctx.fillRect(b.x, canvas.height - 20 - b.h, b.w, b.h);
+                if (gameActive) b.x -= 0.5; // Chỉ di chuyển khi đang chơi
+                if(b.x + b.w < 0) b.x = canvas.width;
+            });
+            ctx.fillStyle = "#2d6a4f";
+            this.trees.forEach(t => {
+                ctx.beginPath(); ctx.arc(t.x, canvas.height - 25, t.h, 0, Math.PI*2); ctx.fill();
+                if (gameActive) t.x -= 1; // Chỉ di chuyển khi đang chơi
+                if(t.x + 50 < 0) t.x = canvas.width + 50;
+            });
+        }
+    };
+    backgroundDecor.init();
+
+    const bird = {
+        x: 50, y: 150, w: 34, h: 26, gravity: 0.25, jump: 5.2, velocity: 0,
+        draw: function() {
+            ctx.save();
+            ctx.translate(this.x + this.w/2, this.y + this.h/2);
+            ctx.rotate(Math.min(Math.PI/4, Math.max(-Math.PI/4, this.velocity * 0.1)));
+            ctx.fillStyle = "#f1c40f"; ctx.beginPath(); ctx.ellipse(0, 0, this.w/2, this.h/2, 0, 0, Math.PI*2); ctx.fill();
+            ctx.strokeStyle = "#000"; ctx.lineWidth = 2; ctx.stroke();
+            ctx.fillStyle = "white"; ctx.beginPath(); ctx.arc(10, -5, 6, 0, Math.PI*2); ctx.fill(); ctx.stroke();
+            ctx.fillStyle = "black"; ctx.beginPath(); ctx.arc(12, -5, 2, 0, Math.PI*2); ctx.fill();
+            ctx.fillStyle = "#e67e22"; ctx.beginPath(); ctx.moveTo(14, 0); ctx.lineTo(24, 4); ctx.lineTo(14, 8); ctx.fill(); ctx.stroke();
+            ctx.restore();
+        },
+        update: function() {
+            if (!gameActive || isGameOver) return; // Dừng mọi chuyển động của chim khi thua
+            this.velocity += this.gravity;
+            this.y += this.velocity;
+            if (this.y + this.h >= canvas.height - 20 || this.y <= 0) triggerGameOver();
+        }
+    };
+
+    const pipes = {
+        position: [], gap: 135, width: 55,
+        draw: function() {
+            this.position.forEach(p => {
+                ctx.fillStyle = "#2ecc71"; ctx.strokeStyle = "#000"; ctx.lineWidth = 2;
+                ctx.fillRect(p.x, 0, this.width, p.top); ctx.strokeRect(p.x, 0, this.width, p.top);
+                ctx.fillRect(p.x, p.top + this.gap, this.width, canvas.height); ctx.strokeRect(p.x, p.top + this.gap, this.width, canvas.height);
+                ctx.fillStyle = "#27ae60";
+                ctx.fillRect(p.x - 4, p.top - 20, this.width + 8, 20); ctx.strokeRect(p.x - 4, p.top - 20, this.width + 8, 20);
+                ctx.fillRect(p.x - 4, p.top + this.gap, this.width + 8, 20); ctx.strokeRect(p.x - 4, p.top + this.gap, this.width + 8, 20);
+            });
+        },
+        update: function() {
+            if (!gameActive || isGameOver) return; // Dừng mọi chuyển động của ống khi thua
+            if (frames % 100 === 0) {
+                let h = Math.floor(Math.random() * (canvas.height - this.gap - 120)) + 60;
+                this.position.push({ x: canvas.width, top: h, passed: false });
+            }
+            this.position.forEach(p => {
+                p.x -= 2.5;
+                if (bird.x + bird.w > p.x - 4 && bird.x < p.x + this.width + 4 && (bird.y < p.top || bird.y + bird.h > p.top + this.gap)) triggerGameOver();
+                if (!p.passed && bird.x > p.x + this.width) { score++; p.passed = true; liveScore.innerText = score; }
+            });
+            if (this.position.length > 0 && this.position[0].x < -60) this.position.shift();
+        }
+    };
+
+    function triggerGameOver() {
+        if(isGameOver) return;
+        gameActive = false;
+        isGameOver = true;
+        
+        gameOverScreen.classList.remove("hidden");
+        liveScore.classList.add("hidden");
+        document.getElementById("final-score").innerText = score;
+
+        // Xử lý kỉ lục mới
+        if (score > bestScore) {
+            bestScore = score;
+            localStorage.setItem("flappyBestScore", bestScore);
+            newRecordMsg.classList.remove("hidden"); // Hiện thông báo kỉ lục
+        } else {
+            newRecordMsg.classList.add("hidden");
+        }
+
+        document.getElementById("best-score-ui").innerText = bestScore;
+    }
+
+    function resetGame() {
+        bird.y = 150; bird.velocity = 0; pipes.position = []; score = 0; frames = 0;
+        gameActive = true; isGameOver = false;
+        liveScore.innerText = "0";
+        liveScore.classList.remove("hidden");
+        document.getElementById("start-screen").classList.add("hidden");
+        gameOverScreen.classList.add("hidden");
+    }
+
+    function flap() { if (gameActive && !isGameOver) bird.velocity = -bird.jump; }
+    window.addEventListener("keydown", (e) => { if(e.code === "Space") flap(); });
+    canvas.addEventListener("mousedown", flap);
+
+    function loop() {
+        ctx.fillStyle = "#70c5ce"; ctx.fillRect(0,0,canvas.width, canvas.height);
+        backgroundDecor.draw();
+        pipes.update(); pipes.draw();
+        ctx.fillStyle = "#ded895"; ctx.fillRect(0, canvas.height-20, canvas.width, 20);
+        bird.update(); bird.draw();
+        if (gameActive && !isGameOver) frames++;
+        requestAnimationFrame(loop);
+    }
+    loop();
+</script>
+</body>
+</html>
